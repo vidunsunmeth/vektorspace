@@ -1,0 +1,16 @@
+services:
+  vektorspace:
+    build: .
+    container_name: vektorspace-studio
+    ports:
+      - "4420:4420"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=4420
+      - VEKTORSPACE_DATA_DIR=/data/.vektorspace
+    volumes:
+      - vektorspace_data:/data
+    restart: unless-stopped
+
+volumes:
+  vektorspace_data:
