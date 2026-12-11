@@ -1,0 +1,52 @@
+{
+  "name": "vektorspace",
+  "version": "1.0.0",
+  "description": "WebGPU WGSL compute-shader 3D spatial force-field & 100k-particle studio with real-time Hybrid Logical Clock (HLC) binary CRDT multiplayer sync over WebSockets.",
+  "type": "module",
+  "main": "./dist/cli.js",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build:server": "tsc -p tsconfig.json",
+    "build:web": "npm --prefix web run build",
+    "build": "npm run build:server && npm run build:web",
+    "dev:server": "tsx watch src/cli.ts",
+    "dev:web": "npm --prefix web run dev",
+    "start": "node --no-warnings dist/cli.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint src tests",
+    "typecheck": "tsc --noEmit && npm --prefix web run typecheck"
+  },
+  "keywords": [
+    "webgpu",
+    "wgsl",
+    "compute-shader",
+    "crdt",
+    "multiplayer",
+    "3d-graphics",
+    "spatial-web",
+    "websockets",
+    "binary-protocol",
+    "particle-simulation",
+    "distributed-systems"
+  ],
+  "author": "Vidun Sunmeth Cooray <viduncooray4@gmail.com>",
+  "license": "MIT",
+  "dependencies": {
+    "ws": "^8.18.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@types/node": "^22.13.10",
+    "@types/ws": "^8.18.0",
+    "eslint": "^9.22.0",
+    "fast-check": "^3.23.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1",
+    "vitest": "^3.0.8"
+  }
+}
