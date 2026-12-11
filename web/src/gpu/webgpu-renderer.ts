@@ -1,6 +1,6 @@
 import type { ForceFieldKind, SpatialSceneState } from '@shared/types/scene.js';
 import type { OrbitCamera3D } from './camera';
-import { VEKTORSPACE_WGSL_SHADER } from './shaders.wgsl';
+import { VEKTORSPACE_COMPUTE_WGSL, VEKTORSPACE_RENDER_WGSL } from './shaders.wgsl';
 
 export const MAX_GPU_PARTICLES = 131_072;
 export const MAX_FORCE_NODES = 16;
@@ -23,7 +23,8 @@ export class WebGpuComputeRenderer {
   private readonly context: GPUCanvasContext;
   private readonly computePipeline: GPUComputePipeline;
   private readonly renderPipeline: GPURenderPipeline;
-  private readonly bindGroup: GPUBindGroup;
+  private readonly computeBindGroup: GPUBindGroup;
+  private readonly renderBindGroup: GPUBindGroup;
   private readonly uniformBuffer: GPUBuffer;
   private readonly forceNodeBuffer: GPUBuffer;
   private readonly particleBuffer: GPUBuffer;
@@ -37,7 +38,8 @@ export class WebGpuComputeRenderer {
     context: GPUCanvasContext;
     computePipeline: GPUComputePipeline;
     renderPipeline: GPURenderPipeline;
-    bindGroup: GPUBindGroup;
+    computeBindGroup: GPUBindGroup;
+    renderBindGroup: GPUBindGroup;
     uniformBuffer: GPUBuffer;
     forceNodeBuffer: GPUBuffer;
     particleBuffer: GPUBuffer;
@@ -46,7 +48,8 @@ export class WebGpuComputeRenderer {
     this.context = params.context;
     this.computePipeline = params.computePipeline;
     this.renderPipeline = params.renderPipeline;
-    this.bindGroup = params.bindGroup;
+    this.computeBindGroup = params.computeBindGroup;
+    this.renderBindGroup = params.renderBindGroup;
     this.uniformBuffer = params.uniformBuffer;
     this.forceNodeBuffer = params.forceNodeBuffer;
     this.particleBuffer = params.particleBuffer;
@@ -64,6 +67,8 @@ export class WebGpuComputeRenderer {
       if (!adapter) return null;
 
       const device = await adapter.requestDevice();
+      device.pushErrorScope('validation');
+
       const context = canvas.getContext('webgpu');
       if (!context) return null;
 
@@ -71,12 +76,17 @@ export class WebGpuComputeRenderer {
       context.configure({
         device,
         format,
-        alphaMode: 'premultiplied',
+        alphaMode: 'opaque',
       });
 
-      const shaderModule = device.createShaderModule({
-        label: 'vektorspace-compute-and-render',
-        code: VEKTORSPACE_WGSL_SHADER,
+      const computeModule = device.createShaderModule({
+        label: 'vektorspace-compute-wgsl',
+        code: VEKTORSPACE_COMPUTE_WGSL,
+      });
+
+      const renderModule = device.createShaderModule({
+        label: 'vektorspace-render-wgsl',
+        code: VEKTORSPACE_RENDER_WGSL,
       });
 
       // Seed initial 131,072 particles in a spherical shell (`8 floats = 32 bytes` per particle)
@@ -92,12 +102,12 @@ export class WebGpuComputeRenderer {
         initData[base + 0] = r * Math.sin(phi) * Math.cos(theta);
         initData[base + 1] = r * Math.cos(phi) * 0.65;
         initData[base + 2] = r * Math.sin(phi) * Math.sin(theta);
-        initData[base + 3] = Math.random(); // life
+        initData[base + 3] = Math.random();
 
         initData[base + 4] = -Math.sin(theta) * 1.4;
         initData[base + 5] = (Math.random() - 0.5) * 0.5;
         initData[base + 6] = Math.cos(theta) * 1.4;
-        initData[base + 7] = Math.random(); // seed
+        initData[base + 7] = Math.random();
       }
 
       const particleBuffer = device.createBuffer({
@@ -121,16 +131,18 @@ export class WebGpuComputeRenderer {
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       });
 
-      const bindGroupLayout = device.createBindGroupLayout({
+      // 1. Compute BindGroupLayout (`read_write` storage buffer restricted strictly to COMPUTE stage!)
+      const computeBindGroupLayout = device.createBindGroupLayout({
+        label: 'compute-bgl',
         entries: [
           {
             binding: 0,
-            visibility: GPUShaderStage.COMPUTE | GPUShaderStage.VERTEX,
+            visibility: GPUShaderStage.COMPUTE,
             buffer: { type: 'uniform' },
           },
           {
             binding: 1,
-            visibility: GPUShaderStage.COMPUTE | GPUShaderStage.VERTEX,
+            visibility: GPUShaderStage.COMPUTE,
             buffer: { type: 'storage' },
           },
           {
@@ -141,39 +153,52 @@ export class WebGpuComputeRenderer {
         ],
       });
 
-      const pipelineLayout = device.createPipelineLayout({
-        bindGroupLayouts: [bindGroupLayout],
+      // 2. Render BindGroupLayout (binds the EXACT same VRAM particleBuffer as `read-only-storage` for VERTEX!)
+      const renderBindGroupLayout = device.createBindGroupLayout({
+        label: 'render-bgl',
+        entries: [
+          {
+            binding: 0,
+            visibility: GPUShaderStage.VERTEX,
+            buffer: { type: 'uniform' },
+          },
+          {
+            binding: 1,
+            visibility: GPUShaderStage.VERTEX,
+            buffer: { type: 'read-only-storage' },
+          },
+        ],
       });
 
-      const computePipeline = device.createComputePipeline({
-        layout: pipelineLayout,
+      const computePipeline = await device.createComputePipelineAsync({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [computeBindGroupLayout] }),
         compute: {
-          module: shaderModule,
+          module: computeModule,
           entryPoint: 'cs_main',
         },
       });
 
-      const renderPipeline = device.createRenderPipeline({
-        layout: pipelineLayout,
+      const renderPipeline = await device.createRenderPipelineAsync({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [renderBindGroupLayout] }),
         vertex: {
-          module: shaderModule,
+          module: renderModule,
           entryPoint: 'vs_main',
         },
         fragment: {
-          module: shaderModule,
+          module: renderModule,
           entryPoint: 'fs_main',
           targets: [
             {
               format,
               blend: {
-                // Additive plasma glow blending
+                // Pure additive RGB energy accumulation while keeping opaque alpha=1.0
                 color: {
-                  srcFactor: 'src-alpha',
+                  srcFactor: 'one',
                   dstFactor: 'one',
                   operation: 'add',
                 },
                 alpha: {
-                  srcFactor: 'one',
+                  srcFactor: 'zero',
                   dstFactor: 'one',
                   operation: 'add',
                 },
@@ -186,8 +211,8 @@ export class WebGpuComputeRenderer {
         },
       });
 
-      const bindGroup = device.createBindGroup({
-        layout: bindGroupLayout,
+      const computeBindGroup = device.createBindGroup({
+        layout: computeBindGroupLayout,
         entries: [
           { binding: 0, resource: { buffer: uniformBuffer } },
           { binding: 1, resource: { buffer: particleBuffer } },
@@ -195,12 +220,28 @@ export class WebGpuComputeRenderer {
         ],
       });
 
+      const renderBindGroup = device.createBindGroup({
+        layout: renderBindGroupLayout,
+        entries: [
+          { binding: 0, resource: { buffer: uniformBuffer } },
+          { binding: 1, resource: { buffer: particleBuffer } },
+        ],
+      });
+
+      const validationErr = await device.popErrorScope();
+      if (validationErr) {
+        console.warn('[VektorSpace] WebGPU validation fallback:', validationErr.message);
+        device.destroy();
+        return null;
+      }
+
       return new WebGpuComputeRenderer({
         device,
         context,
         computePipeline,
         renderPipeline,
-        bindGroup,
+        computeBindGroup,
+        renderBindGroup,
         uniformBuffer,
         forceNodeBuffer,
         particleBuffer,
@@ -222,7 +263,6 @@ export class WebGpuComputeRenderer {
     );
     const cappedNodes = scene.nodes.slice(0, MAX_FORCE_NODES);
 
-    // Pack ForceNodeGpu array into pre-allocated Float32Array (zero heap allocations!)
     this.forceNodeStaging.fill(0);
     for (let i = 0; i < cappedNodes.length; i++) {
       const node = cappedNodes[i]!;
@@ -238,9 +278,8 @@ export class WebGpuComputeRenderer {
       this.forceNodeStaging[off + 7] = node.enabled ? 1.0 : 0.0;
     }
 
-    // Pack SimUniforms (32 floats = 128 bytes)
     const u = this.uniformStaging;
-    u.set(camera.viewProjMatrix, 0); // floats 0..15
+    u.set(camera.viewProjMatrix, 0);
     u[16] = camera.rightVec[0];
     u[17] = camera.rightVec[1];
     u[18] = camera.rightVec[2];
@@ -266,14 +305,12 @@ export class WebGpuComputeRenderer {
 
     const encoder = this.device.createCommandEncoder();
 
-    // Pass 1: Parallel WGSL Compute Shader Pass
     const computePass = encoder.beginComputePass();
     computePass.setPipeline(this.computePipeline);
-    computePass.setBindGroup(0, this.bindGroup);
+    computePass.setBindGroup(0, this.computeBindGroup);
     computePass.dispatchWorkgroups(Math.ceil(activeParticles / 256));
     computePass.end();
 
-    // Pass 2: Additive Energy Billboard Render Pass
     const textureView = this.context.getCurrentTexture().createView();
     const renderPass = encoder.beginRenderPass({
       colorAttachments: [
@@ -286,7 +323,7 @@ export class WebGpuComputeRenderer {
       ],
     });
     renderPass.setPipeline(this.renderPipeline);
-    renderPass.setBindGroup(0, this.bindGroup);
+    renderPass.setBindGroup(0, this.renderBindGroup);
     renderPass.draw(6, activeParticles, 0, 0);
     renderPass.end();
 

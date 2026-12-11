@@ -21,6 +21,26 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.24) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 3px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.4);
 }
 
 html,
@@ -44,61 +64,74 @@ body,
 }
 
 .telemetry-topbar {
-  height: 54px;
+  min-height: 52px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-dim);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
-  gap: 12px;
+  padding: 0 14px;
+  gap: 10px;
   flex-shrink: 0;
   z-index: 30;
+  overflow-x: auto;
 }
 
 .brand-box {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
+  flex-shrink: 0;
+}
+
+.brand-meta {
+  white-space: nowrap;
 }
 
 .brand-emblem {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 7px;
   background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(167, 139, 250, 0.28));
   border: 1px solid var(--border-bright);
   color: var(--cyan);
   font-family: var(--font-mono);
   font-weight: 700;
-  font-size: 13px;
+  font-size: 12.5px;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .brand-name {
   font-weight: 700;
-  font-size: 14px;
+  font-size: 13.5px;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .ver-pill {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 500;
   color: var(--cyan);
   background: rgba(56, 189, 248, 0.12);
-  padding: 1px 6px;
+  padding: 1px 5px;
   border-radius: 4px;
+  white-space: nowrap;
 }
 
 .brand-desc {
   font-size: 11px;
   color: var(--text-sub);
-  margin-top: 1px;
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .brand-desc code {
@@ -108,7 +141,7 @@ body,
 
 .role-tag {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   padding: 1px 5px;
   border-radius: 3px;
 }
@@ -127,20 +160,23 @@ body,
 .metrics-hud {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .hud-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   background: var(--bg-card);
   border: 1px solid var(--border-dim);
   border-radius: 6px;
-  padding: 5px 10px;
+  padding: 5px 8px;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-sub);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .hud-pill strong {
@@ -155,7 +191,8 @@ body,
 .lab-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .lab-btn {
@@ -163,13 +200,15 @@ body,
   color: var(--text-main);
   border: 1px solid var(--border-dim);
   border-radius: 6px;
-  padding: 6px 10px;
+  padding: 6px 9px;
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.15s;
 }
 
@@ -199,13 +238,15 @@ body,
   color: #ffffff;
   border: 1px solid rgba(56, 189, 248, 0.45);
   border-radius: 6px;
-  padding: 6px 12px;
-  font-size: 12px;
+  padding: 6px 11px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .protocol-error-banner {
@@ -266,7 +307,7 @@ body,
 
 .studio-body {
   display: grid;
-  grid-template-columns: 285px 1fr 315px;
+  grid-template-columns: 265px 1fr 290px;
   flex: 1;
   min-height: 0;
 }

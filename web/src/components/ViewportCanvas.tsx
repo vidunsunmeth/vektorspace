@@ -10,6 +10,14 @@ import { useCallback, useEffect, useRef } from 'react';
 import { OrbitCamera3D } from '../gpu/camera';
 import { SpatialGpuEngine } from '../gpu/engine-controller';
 
+interface LabelRect {
+  nodeId: string | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 interface ViewportCanvasProps {
   scene: SpatialSceneState;
   peers: Map<string, PeerPresenceState>;
@@ -19,6 +27,79 @@ interface ViewportCanvasProps {
   onPatchNodePosition: (id: string, pos: Vec3, recordUndo: boolean) => void;
   onTelemetry: (t: GpuFrameTelemetry) => void;
   onPresenceMove: (cameraPos: Vec3, cursorWorld: Vec3, selectedId: string | null) => void;
+}
+
+function rectsOverlap(a: LabelRect, b: LabelRect, pad = 4): boolean {
+  return (
+    a.x - pad < b.x + b.w &&
+    a.x + a.w + pad > b.x &&
+    a.y - pad < b.y + b.h &&
+    a.y + a.h + pad > b.y
+  );
+}
+
+/**
+ * Resolves 2D screen-space bounding-box collisions among projected 3D gizmo & peer labels
+ * so co-located 3D primitives (e.g. concentric ring + core shield at [0, 0, 0]) never overlap!
+ */
+function placeNonOverlappingLabel(
+  anchorX: number,
+  anchorY: number,
+  ringRadius: number,
+  boxW: number,
+  boxH: number,
+  placed: ReadonlyArray<LabelRect>,
+  nodeId: string | null,
+  viewportW: number,
+  viewportH: number,
+): LabelRect {
+  const candidateOffsets: Array<[number, number]> = [
+    [ringRadius + 8, -boxH * 0.5],
+    [ringRadius + 8, -boxH - 10],
+    [ringRadius + 8, 10],
+    [-ringRadius - 8 - boxW, -boxH * 0.5],
+    [-ringRadius - 8 - boxW, -boxH - 10],
+    [-ringRadius - 8 - boxW, 10],
+    [-boxW * 0.5, -ringRadius - boxH - 10],
+    [-boxW * 0.5, ringRadius + 10],
+  ];
+
+  for (const [ox, oy] of candidateOffsets) {
+    const candidate: LabelRect = {
+      nodeId,
+      x: Math.max(8, Math.min(viewportW - boxW - 8, anchorX + ox)),
+      y: Math.max(8, Math.min(viewportH - boxH - 48, anchorY + oy)),
+      w: boxW,
+      h: boxH,
+    };
+    if (!placed.some((p) => rectsOverlap(candidate, p))) {
+      return candidate;
+    }
+  }
+
+  // Fallback vertical stack spiral if >8 nodes cluster tightly at one screen point
+  let stackY = anchorY + ringRadius + 12;
+  while (stackY < viewportH - 60) {
+    const candidate: LabelRect = {
+      nodeId,
+      x: Math.max(8, Math.min(viewportW - boxW - 8, anchorX + ringRadius + 8)),
+      y: stackY,
+      w: boxW,
+      h: boxH,
+    };
+    if (!placed.some((p) => rectsOverlap(candidate, p))) {
+      return candidate;
+    }
+    stackY += boxH + 6;
+  }
+
+  return {
+    nodeId,
+    x: anchorX + ringRadius + 8,
+    y: anchorY - boxH * 0.5,
+    w: boxW,
+    h: boxH,
+  };
 }
 
 export function ViewportCanvas({
@@ -35,6 +116,7 @@ export function ViewportCanvas({
   const hudCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const cameraRef = useRef<OrbitCamera3D>(new OrbitCamera3D());
   const engineRef = useRef<SpatialGpuEngine | null>(null);
+  const renderedLabelsRef = useRef<LabelRect[]>([]);
 
   const sceneRef = useRef(scene);
   sceneRef.current = scene;
@@ -61,7 +143,6 @@ export function ViewportCanvas({
 
   const lastPresenceEmitRef = useRef<number>(0);
 
-  // Draws projected 3D force-field gizmos, axes, & remote multiplayer 3D cursors at 60fps
   const drawHudOverlay = useCallback(() => {
     const hud = hudCanvasRef.current;
     if (!hud) return;
@@ -84,7 +165,7 @@ export function ViewportCanvas({
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Subtle 3D World Reference Horizon Crosshair
+    // 1. Subtle 3D World Reference Origin Axes
     const origin = cam.projectWorldToScreen([0, 0, 0], w, h);
     if (origin.visible) {
       const axisX = cam.projectWorldToScreen([2.2, 0, 0], w, h);
@@ -97,65 +178,114 @@ export function ViewportCanvas({
         ctx.moveTo(origin.sx, origin.sy);
         ctx.lineTo(pt.sx, pt.sy);
         ctx.strokeStyle = color;
-        ctx.lineWidth = 1.25;
+        ctx.lineWidth = 1.2;
         ctx.stroke();
       };
-      drawAxis(axisX, 'rgba(248, 113, 113, 0.4)');
-      drawAxis(axisY, 'rgba(52, 211, 153, 0.4)');
-      drawAxis(axisZ, 'rgba(56, 189, 248, 0.4)');
+      drawAxis(axisX, 'rgba(248, 113, 113, 0.35)');
+      drawAxis(axisY, 'rgba(52, 211, 153, 0.35)');
+      drawAxis(axisZ, 'rgba(56, 189, 248, 0.35)');
     }
 
-    // 2. Render 3D Spatial Force-Field Node Gizmos
+    // 2. Render 3D Spatial Force-Field Node Gizmos with Non-Overlapping Label Solver
     const activeScene = sceneRef.current;
     const selId = selectedRef.current;
+    const placedLabels: LabelRect[] = [];
+
+    // Count concentric nodes sharing approximately the same screen center so concentric rings vary radius cleanly
+    const screenClusters = new Map<string, number>();
 
     for (const node of activeScene.nodes) {
       const proj = cam.projectWorldToScreen(node.position, w, h);
       if (!proj.visible) continue;
 
+      const clusterKey = `${Math.round(proj.sx / 12)},${Math.round(proj.sy / 12)}`;
+      const concentricIndex = screenClusters.get(clusterKey) ?? 0;
+      screenClusters.set(clusterKey, concentricIndex + 1);
+
       const isSelected = node.id === selId;
-      const alpha = node.enabled ? 1.0 : 0.35;
+      const alpha = node.enabled ? 1.0 : 0.38;
 
       ctx.save();
       ctx.globalAlpha = alpha;
 
-      // Outer field influence ring
-      const ringRadiusPx = isSelected ? 22 : 14;
+      const ringRadiusPx = (isSelected ? 20 : 13) + concentricIndex * 6;
       ctx.beginPath();
       ctx.arc(proj.sx, proj.sy, ringRadiusPx, 0, Math.PI * 2);
       ctx.strokeStyle = isSelected ? '#ffffff' : node.colorHex;
-      ctx.lineWidth = isSelected ? 2.2 : 1.4;
+      ctx.lineWidth = isSelected ? 2.2 : 1.5;
       if (node.kind === 'vortex' || node.kind === 'torus') {
         ctx.setLineDash([4, 3]);
       }
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Core handle diamond/circle
+      // Core gizmo dot (blocked from overlapping label rect placement too!)
       ctx.beginPath();
-      ctx.arc(proj.sx, proj.sy, isSelected ? 6 : 4.5, 0, Math.PI * 2);
+      ctx.arc(proj.sx, proj.sy, isSelected ? 5.5 : 4, 0, Math.PI * 2);
       ctx.fillStyle = node.colorHex;
       ctx.fill();
 
-      // Label tag
+      placedLabels.push({
+        nodeId: null,
+        x: proj.sx - ringRadiusPx - 2,
+        y: proj.sy - ringRadiusPx - 2,
+        w: ringRadiusPx * 2 + 4,
+        h: ringRadiusPx * 2 + 4,
+      });
+
       ctx.font = `${isSelected ? '600' : '500'} 11px "JetBrains Mono", monospace`;
       const tag = `${node.name} [${node.kind.toUpperCase()}]`;
       const tw = ctx.measureText(tag).width;
-      ctx.fillStyle = 'rgba(7, 11, 18, 0.82)';
-      ctx.fillRect(proj.sx + ringRadiusPx + 5, proj.sy - 9, tw + 8, 17);
-      ctx.fillStyle = isSelected ? '#ffffff' : '#cbd5e1';
-      ctx.fillText(tag, proj.sx + ringRadiusPx + 9, proj.sy + 3.5);
+      const boxW = tw + 12;
+      const boxH = 19;
+
+      const labelBox = placeNonOverlappingLabel(
+        proj.sx,
+        proj.sy,
+        ringRadiusPx,
+        boxW,
+        boxH,
+        placedLabels,
+        node.id,
+        w,
+        h,
+      );
+      placedLabels.push(labelBox);
+
+      // Crisp leader connector line from gizmo perimeter to displaced label pill
+      const labelEdgeX =
+        labelBox.x > proj.sx ? labelBox.x : Math.min(labelBox.x + labelBox.w, proj.sx);
+      const labelMidY = labelBox.y + labelBox.h * 0.5;
+      const angle = Math.atan2(labelMidY - proj.sy, labelEdgeX - proj.sx);
+      const startX = proj.sx + Math.cos(angle) * ringRadiusPx;
+      const startY = proj.sy + Math.sin(angle) * ringRadiusPx;
+
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(labelEdgeX, labelMidY);
+      ctx.strokeStyle = isSelected ? 'rgba(255, 255, 255, 0.7)' : 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // Pill background + subtle border matching node color
+      ctx.fillStyle = isSelected ? 'rgba(15, 23, 42, 0.94)' : 'rgba(7, 11, 18, 0.86)';
+      ctx.fillRect(labelBox.x, labelBox.y, labelBox.w, labelBox.h);
+      ctx.strokeStyle = isSelected ? '#ffffff' : `${node.colorHex}88`;
+      ctx.lineWidth = isSelected ? 1.3 : 1.0;
+      ctx.strokeRect(labelBox.x, labelBox.y, labelBox.w, labelBox.h);
+
+      ctx.fillStyle = isSelected ? '#ffffff' : '#e2e8f0';
+      ctx.fillText(tag, labelBox.x + 6, labelBox.y + 13);
 
       ctx.restore();
     }
 
-    // 3. Render Remote Multiplayer Peer 3D Spatial Beacons & Camera Frustums
+    // 3. Render Remote Multiplayer Peer 3D Spatial Beacons (also collision-aware!)
     for (const peer of peersRef.current.values()) {
       const pCursor = cam.projectWorldToScreen(peer.cursorWorld, w, h);
       if (!pCursor.visible) continue;
 
       ctx.save();
-      // Glowing 3D peer crosshair
       ctx.strokeStyle = peer.colorHex;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
@@ -169,21 +299,33 @@ export function ViewportCanvas({
       ctx.lineTo(pCursor.sx, pCursor.sy + 13);
       ctx.stroke();
 
-      // Callsign badge
       const label = `${peer.displayName} (${peer.role.toUpperCase()})`;
       ctx.font = '600 10.5px "JetBrains Mono", monospace';
       const lw = ctx.measureText(label).width;
+      const peerBox = placeNonOverlappingLabel(
+        pCursor.sx,
+        pCursor.sy,
+        12,
+        lw + 12,
+        18,
+        placedLabels,
+        null,
+        w,
+        h,
+      );
+      placedLabels.push(peerBox);
+
       ctx.fillStyle = peer.colorHex;
-      ctx.fillRect(pCursor.sx + 12, pCursor.sy - 20, lw + 10, 17);
+      ctx.fillRect(peerBox.x, peerBox.y, peerBox.w, peerBox.h);
       ctx.fillStyle = '#05080f';
-      ctx.fillText(label, pCursor.sx + 17, pCursor.sy - 8);
+      ctx.fillText(label, peerBox.x + 6, peerBox.y + 12.5);
       ctx.restore();
     }
 
+    renderedLabelsRef.current = placedLabels.filter((l) => l.nodeId !== null);
     ctx.restore();
   }, []);
 
-  // Boot Dual-GPU Engine once on mount
   useEffect(() => {
     const canvas = gpuCanvasRef.current;
     if (!canvas) return;
@@ -204,19 +346,39 @@ export function ViewportCanvas({
     };
   }, [drawHudOverlay, onTelemetry]);
 
-  // Forward sparse CRDT scene updates directly to GPU staging controller
   useEffect(() => {
     engineRef.current?.setSceneState(scene);
   }, [scene]);
 
-  const hitTestForceGizmo = (sx: number, sy: number, width: number, height: number): SpatialForceNode | null => {
+  const hitTestForceGizmo = (
+    sx: number,
+    sy: number,
+    width: number,
+    height: number,
+  ): SpatialForceNode | null => {
+    // 1. Check displaced non-overlapping label pills first so concentric [0,0,0] nodes are individually clickable!
+    for (let i = renderedLabelsRef.current.length - 1; i >= 0; i--) {
+      const box = renderedLabelsRef.current[i]!;
+      if (
+        box.nodeId &&
+        sx >= box.x &&
+        sx <= box.x + box.w &&
+        sy >= box.y &&
+        sy <= box.y + box.h
+      ) {
+        const found = scene.nodes.find((n) => n.id === box.nodeId);
+        if (found) return found;
+      }
+    }
+
+    // 2. Check projected 3D gizmo rings
     const cam = cameraRef.current;
     for (let i = scene.nodes.length - 1; i >= 0; i--) {
       const node = scene.nodes[i]!;
       const p = cam.projectWorldToScreen(node.position, width, height);
       if (!p.visible) continue;
       const dist = Math.hypot(sx - p.sx, sy - p.sy);
-      if (dist <= 22) return node;
+      if (dist <= 24) return node;
     }
     return null;
   };
@@ -290,14 +452,12 @@ export function ViewportCanvas({
         Number(Math.max(-16, Math.min(16, drag.anchorPos[1] + offset[1])).toFixed(3)),
         Number(Math.max(-16, Math.min(16, drag.anchorPos[2] + offset[2])).toFixed(3)),
       ];
-      // Stream transient CRDT delta without flooding undo stack on every pixel
       onPatchNodePosition(drag.nodeId, nextPos, false);
     } else {
       const hovered = hitTestForceGizmo(sx, sy, rect.width, rect.height);
       hud.style.cursor = hovered ? (role === 'spectator' ? 'pointer' : 'move') : 'grab';
     }
 
-    // Throttle binary 3D presence updates to ~18Hz
     const now = performance.now();
     if (now - lastPresenceEmitRef.current >= 55) {
       lastPresenceEmitRef.current = now;
@@ -317,7 +477,6 @@ export function ViewportCanvas({
   const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
     if (drag.mode === 'gizmo' && drag.nodeId && drag.moved) {
-      // Commit final drag position into Undo stack
       const finalNode = scene.nodes.find((n) => n.id === drag.nodeId);
       if (finalNode) {
         onPatchNodePosition(drag.nodeId, finalNode.position, true);
@@ -326,7 +485,12 @@ export function ViewportCanvas({
       const hud = hudCanvasRef.current;
       if (hud) {
         const rect = hud.getBoundingClientRect();
-        const hit = hitTestForceGizmo(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+        const hit = hitTestForceGizmo(
+          e.clientX - rect.left,
+          e.clientY - rect.top,
+          rect.width,
+          rect.height,
+        );
         if (!hit) onSelectNode(null);
       }
     }
@@ -359,19 +523,15 @@ export function ViewportCanvas({
       />
 
       <div className="viewport-controls-hint">
-        <span>Drag: 3D Orbit</span>
+        <span>Drag: Orbit</span>
         <span>·</span>
-        <span>Shift+Drag / Right-Click: Pan</span>
+        <span>Shift+Drag: Pan</span>
         <span>·</span>
         <span>Scroll: Zoom</span>
         <span>·</span>
-        <span>Drag Gizmo Ring: Sculpt Force Field</span>
-        <button
-          type="button"
-          className="mini-cam-btn"
-          onClick={() => cameraRef.current.reset()}
-        >
-          Reset Camera
+        <span>Drag Ring/Label: Sculpt</span>
+        <button type="button" className="mini-cam-btn" onClick={() => cameraRef.current.reset()}>
+          Reset View
         </button>
       </div>
     </div>

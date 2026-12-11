@@ -49,55 +49,54 @@ export function TelemetryBar({
       <header className="telemetry-topbar">
         <div className="brand-box">
           <div className="brand-emblem">VS</div>
-          <div>
+          <div className="brand-meta">
             <div className="brand-name">
-              VektorSpace <span className="ver-pill">WGSL · CRDT v1.0</span>
+              <span>VektorSpace</span>
+              <span className="ver-pill">WGSL · CRDT</span>
             </div>
             <div className="brand-desc">
-              Room <code>{net.roomId}</code> · Role{' '}
+              <code>{net.roomId}</code>
               <span className={`role-tag role-${net.role}`}>{net.role.toUpperCase()}</span>
             </div>
           </div>
         </div>
 
-        {/* Live GPU & Binary Wire Protocol Telemetry Strip */}
+        {/* Crisp Single-Line GPU & Binary Wire Telemetry Strip */}
         <div className="metrics-hud">
-          <div className="hud-pill gpu-pill">
+          <div className="hud-pill gpu-pill" title="Active Hardware Compute Pipeline">
             <Cpu size={13} />
             <span>
               {gpu.backend === 'webgpu-compute'
-                ? 'WebGPU (@compute 256)'
+                ? 'WebGPU Compute'
                 : gpu.backend === 'webgl2-fallback'
                   ? 'WebGL2 Fallback'
-                  : 'Probing GPU...'}
+                  : 'Probing GPU…'}
             </span>
           </div>
 
-          <div className="hud-pill">
+          <div className="hud-pill" title={`CPU command encode: ${gpu.frameTimeMs.toFixed(2)}ms`}>
             <Activity size={13} />
             <span>
-              <strong>{gpu.fps}</strong> FPS ({gpu.frameTimeMs.toFixed(1)}ms) ·{' '}
-              <strong>{(gpu.particleCount / 1000).toFixed(1)}K</strong> particles
+              <strong>{gpu.fps}</strong> FPS · <strong>{(gpu.particleCount / 1000).toFixed(1)}K</strong> pts
             </span>
           </div>
 
-          <div className="hud-pill">
+          <div className="hud-pill" title="Binary WebSocket Throughput & Round-Trip Latency">
             <Radio size={13} />
             <span>
-              Binary Wire: <strong>{(net.wireBytesPerSec / 1024).toFixed(2)} KB/s</strong> · RTT{' '}
-              <strong>{net.rttMs}ms</strong>
+              <strong>{(net.wireBytesPerSec / 1024).toFixed(2)}</strong> KB/s · <strong>{net.rttMs}</strong>ms
             </span>
           </div>
 
           <div className="hud-pill">
             <Users size={13} />
             <span>
-              <strong>{peers.size + 1}</strong> Peer{peers.size === 0 ? '' : 's'}
+              <strong>{peers.size + 1}</strong> {peers.size === 0 ? 'Peer' : 'Peers'}
             </span>
           </div>
         </div>
 
-        {/* Distributed Systems Chaos Lab + Capability Link Controls */}
+        {/* Compact Single-Line Chaos Lab + Share Controls */}
         <div className="lab-controls">
           <button
             type="button"
@@ -107,7 +106,7 @@ export function TelemetryBar({
             title="Spawn autonomous server CRDT co-editor sculpting in 3D at 12Hz"
           >
             <Bot size={14} />
-            {net.botActive ? 'SimBot Co-Editor: ON' : 'Spawn Co-Editor Bot'}
+            <span>{net.botActive ? 'SimBot: ON' : 'Co-Editor Bot'}</span>
           </button>
 
           <button
@@ -117,9 +116,11 @@ export function TelemetryBar({
             title="Simulate offline network partition, edit concurrently, then heal & merge CRDT!"
           >
             {net.partitioned ? <WifiOff size={14} /> : <Wifi size={14} />}
-            {net.partitioned
-              ? `Partitioned (${net.queuedOutOps} out / ${net.queuedInOps} in) — Click to Heal`
-              : 'Simulate Partition'}
+            <span>
+              {net.partitioned
+                ? `Heal (${net.queuedOutOps}↑/${net.queuedInOps}↓)`
+                : 'Partition'}
+            </span>
           </button>
 
           <button
@@ -127,7 +128,8 @@ export function TelemetryBar({
             className="primary-share-btn"
             onClick={() => setShareOpen((v) => !v)}
           >
-            <Share2 size={14} /> Share Room
+            <Share2 size={14} />
+            <span>Share</span>
           </button>
         </div>
       </header>
@@ -144,19 +146,11 @@ export function TelemetryBar({
             convergence, or test read-only <code>SPECTATOR</code> RBAC enforcement:
           </p>
           <div className="share-btn-row">
-            <button
-              type="button"
-              className="spawn-btn"
-              onClick={() => handleGenerate('editor')}
-            >
+            <button type="button" className="spawn-btn" onClick={() => handleGenerate('editor')}>
               {copied ? <Check size={13} /> : <Copy size={13} />} Copy EDITOR Link
             </button>
-            <button
-              type="button"
-              className="spawn-btn"
-              onClick={() => handleGenerate('spectator')}
-            >
-              {copied ? <Check size={13} /> : <Copy size={13} />} Copy SPECTATOR Link (Read-Only)
+            <button type="button" className="spawn-btn" onClick={() => handleGenerate('spectator')}>
+              {copied ? <Check size={13} /> : <Copy size={13} />} Copy SPECTATOR Link
             </button>
           </div>
           {shareLink && <input className="share-url-box" readOnly value={shareLink} />}
