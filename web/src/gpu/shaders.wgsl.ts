@@ -244,14 +244,18 @@ fn vs_main(
   let life = clamp(p.posLife.w, 0.0, 1.0);
   let speed = length(p.velSeed.xyz);
 
-  let sizeWorld = u.camRightSize.w * 0.032 * (0.7 + min(1.6, speed * 0.12));
+  let sizeWorld = u.camRightSize.w * 0.012 * (0.65 + min(1.35, speed * 0.09));
   let worldPos = pos + (u.camRightSize.xyz * corner.x + u.camUpCount.xyz * corner.y) * sizeWorld;
 
-  let speedNorm = clamp(speed / 11.0, 0.0, 1.0);
+  let speedNorm = clamp(speed / 12.5, 0.0, 1.0);
   let hue = mix(u.styleParams.y, u.styleParams.z, speedNorm);
-  let sat = mix(0.85, 0.38, speedNorm * speedNorm);
+  let sat = mix(0.92, 0.52, speedNorm * speedNorm);
   let baseRgb = hsv2rgb(hue, sat, 1.0);
-  let alpha = sin(life * 3.14159) * (0.55 + 0.42 * speedNorm);
+
+  // Density-calibrated energy normalization: prevents additive blowout at 65K–131K particles
+  // so individual vortex filaments and curl-noise tendrils stay razor-sharp!
+  let densityNorm = clamp(32.0 / sqrt(max(4096.0, u.camUpCount.w)), 0.085, 0.32);
+  let alpha = sin(life * 3.14159) * densityNorm * (0.55 + 0.65 * speedNorm);
 
   var out : VertexOut;
   out.clipPos = u.viewProj * vec4<f32>(worldPos, 1.0);
@@ -266,7 +270,7 @@ fn fs_main(in : VertexOut) -> @location(0) vec4<f32> {
   if (rSq > 1.0) {
     discard;
   }
-  let glow = exp(-rSq * 2.8);
+  let glow = exp(-rSq * 4.2);
   return vec4<f32>(in.color.rgb * glow * in.color.a, 1.0);
 }
 `;

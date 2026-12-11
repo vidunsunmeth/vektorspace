@@ -186,13 +186,21 @@ export function ViewportCanvas({
       drawAxis(axisZ, 'rgba(56, 189, 248, 0.35)');
     }
 
-    // 2. Render 3D Spatial Force-Field Node Gizmos with Non-Overlapping Label Solver
+    // 2. Two-Pass Collision-Free Gizmo & Peer Rendering:
+    // Pass 2A: Project all gizmo rings & peer reticles first and reserve their circle bounding boxes
+    // so NO label pill can ever be placed underneath ANY gizmo ring or moving peer cursor!
     const activeScene = sceneRef.current;
     const selId = selectedRef.current;
     const placedLabels: LabelRect[] = [];
-
-    // Count concentric nodes sharing approximately the same screen center so concentric rings vary radius cleanly
     const screenClusters = new Map<string, number>();
+
+    const projectedNodes: Array<{
+      node: SpatialForceNode;
+      sx: number;
+      sy: number;
+      ringRadiusPx: number;
+      isSelected: boolean;
+    }> = [];
 
     for (const node of activeScene.nodes) {
       const proj = cam.projectWorldToScreen(node.position, w, h);
@@ -203,14 +211,54 @@ export function ViewportCanvas({
       screenClusters.set(clusterKey, concentricIndex + 1);
 
       const isSelected = node.id === selId;
+      const ringRadiusPx = (isSelected ? 20 : 13) + concentricIndex * 6;
+
+      projectedNodes.push({
+        node,
+        sx: proj.sx,
+        sy: proj.sy,
+        ringRadiusPx,
+        isSelected,
+      });
+
+      placedLabels.push({
+        nodeId: null,
+        x: proj.sx - ringRadiusPx - 4,
+        y: proj.sy - ringRadiusPx - 4,
+        w: ringRadiusPx * 2 + 8,
+        h: ringRadiusPx * 2 + 8,
+      });
+    }
+
+    const projectedPeers: Array<{
+      peer: PeerPresenceState;
+      sx: number;
+      sy: number;
+    }> = [];
+
+    for (const peer of peersRef.current.values()) {
+      const pCursor = cam.projectWorldToScreen(peer.cursorWorld, w, h);
+      if (!pCursor.visible) continue;
+      projectedPeers.push({ peer, sx: pCursor.sx, sy: pCursor.sy });
+      placedLabels.push({
+        nodeId: null,
+        x: pCursor.sx - 15,
+        y: pCursor.sy - 15,
+        w: 30,
+        h: 30,
+      });
+    }
+
+    // Pass 2B: Draw all gizmo rings and place non-overlapping label pills
+    for (const item of projectedNodes) {
+      const { node, sx, sy, ringRadiusPx, isSelected } = item;
       const alpha = node.enabled ? 1.0 : 0.38;
 
       ctx.save();
       ctx.globalAlpha = alpha;
 
-      const ringRadiusPx = (isSelected ? 20 : 13) + concentricIndex * 6;
       ctx.beginPath();
-      ctx.arc(proj.sx, proj.sy, ringRadiusPx, 0, Math.PI * 2);
+      ctx.arc(sx, sy, ringRadiusPx, 0, Math.PI * 2);
       ctx.strokeStyle = isSelected ? '#ffffff' : node.colorHex;
       ctx.lineWidth = isSelected ? 2.2 : 1.5;
       if (node.kind === 'vortex' || node.kind === 'torus') {
@@ -219,19 +267,10 @@ export function ViewportCanvas({
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Core gizmo dot (blocked from overlapping label rect placement too!)
       ctx.beginPath();
-      ctx.arc(proj.sx, proj.sy, isSelected ? 5.5 : 4, 0, Math.PI * 2);
+      ctx.arc(sx, sy, isSelected ? 5.5 : 4, 0, Math.PI * 2);
       ctx.fillStyle = node.colorHex;
       ctx.fill();
-
-      placedLabels.push({
-        nodeId: null,
-        x: proj.sx - ringRadiusPx - 2,
-        y: proj.sy - ringRadiusPx - 2,
-        w: ringRadiusPx * 2 + 4,
-        h: ringRadiusPx * 2 + 4,
-      });
 
       ctx.font = `${isSelected ? '600' : '500'} 11px "JetBrains Mono", monospace`;
       const tag = `${node.name} [${node.kind.toUpperCase()}]`;
@@ -240,8 +279,8 @@ export function ViewportCanvas({
       const boxH = 19;
 
       const labelBox = placeNonOverlappingLabel(
-        proj.sx,
-        proj.sy,
+        sx,
+        sy,
         ringRadiusPx,
         boxW,
         boxH,
@@ -252,13 +291,12 @@ export function ViewportCanvas({
       );
       placedLabels.push(labelBox);
 
-      // Crisp leader connector line from gizmo perimeter to displaced label pill
       const labelEdgeX =
-        labelBox.x > proj.sx ? labelBox.x : Math.min(labelBox.x + labelBox.w, proj.sx);
+        labelBox.x > sx ? labelBox.x : Math.min(labelBox.x + labelBox.w, sx);
       const labelMidY = labelBox.y + labelBox.h * 0.5;
-      const angle = Math.atan2(labelMidY - proj.sy, labelEdgeX - proj.sx);
-      const startX = proj.sx + Math.cos(angle) * ringRadiusPx;
-      const startY = proj.sy + Math.sin(angle) * ringRadiusPx;
+      const angle = Math.atan2(labelMidY - sy, labelEdgeX - sx);
+      const startX = sx + Math.cos(angle) * ringRadiusPx;
+      const startY = sy + Math.sin(angle) * ringRadiusPx;
 
       ctx.beginPath();
       ctx.moveTo(startX, startY);
@@ -267,8 +305,7 @@ export function ViewportCanvas({
       ctx.lineWidth = 1.0;
       ctx.stroke();
 
-      // Pill background + subtle border matching node color
-      ctx.fillStyle = isSelected ? 'rgba(15, 23, 42, 0.94)' : 'rgba(7, 11, 18, 0.86)';
+      ctx.fillStyle = isSelected ? 'rgba(15, 23, 42, 0.94)' : 'rgba(7, 11, 18, 0.88)';
       ctx.fillRect(labelBox.x, labelBox.y, labelBox.w, labelBox.h);
       ctx.strokeStyle = isSelected ? '#ffffff' : `${node.colorHex}88`;
       ctx.lineWidth = isSelected ? 1.3 : 1.0;
@@ -280,32 +317,29 @@ export function ViewportCanvas({
       ctx.restore();
     }
 
-    // 3. Render Remote Multiplayer Peer 3D Spatial Beacons (also collision-aware!)
-    for (const peer of peersRef.current.values()) {
-      const pCursor = cam.projectWorldToScreen(peer.cursorWorld, w, h);
-      if (!pCursor.visible) continue;
-
+    // Pass 2C: Render Remote Multiplayer Peer 3D Spatial Beacons
+    for (const { peer, sx, sy } of projectedPeers) {
       ctx.save();
       ctx.strokeStyle = peer.colorHex;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(pCursor.sx, pCursor.sy, 9, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 9, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.beginPath();
-      ctx.moveTo(pCursor.sx - 13, pCursor.sy);
-      ctx.lineTo(pCursor.sx + 13, pCursor.sy);
-      ctx.moveTo(pCursor.sx, pCursor.sy - 13);
-      ctx.lineTo(pCursor.sx, pCursor.sy + 13);
+      ctx.moveTo(sx - 13, sy);
+      ctx.lineTo(sx + 13, sy);
+      ctx.moveTo(sx, sy - 13);
+      ctx.lineTo(sx, sy + 13);
       ctx.stroke();
 
       const label = `${peer.displayName} (${peer.role.toUpperCase()})`;
       ctx.font = '600 10.5px "JetBrains Mono", monospace';
       const lw = ctx.measureText(label).width;
       const peerBox = placeNonOverlappingLabel(
-        pCursor.sx,
-        pCursor.sy,
-        12,
+        sx,
+        sy,
+        14,
         lw + 12,
         18,
         placedLabels,
