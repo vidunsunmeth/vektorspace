@@ -2,11 +2,14 @@
 
 > **Browser-native 3D spatial force-field & 131K-particle GPU compute studio powered by custom WGSL WebGPU compute shaders (with automatic 60fps WebGL2 fallback) and conflict-free real-time multiplayer editing via Hybrid Logical Clock (HLC) binary CRDTs over WebSockets.**
 
+[![Live Studio](https://img.shields.io/badge/Live_Studio-Railway-0B0D0E?logo=railway&logoColor=white)](https://vektorspace-studio-production.up.railway.app)
 [![CI](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?logo=github-actions&logoColor=white)](https://github.com/vidunsunmeth/vektorspace/actions)
 [![WebGPU](https://img.shields.io/badge/GPU-WebGPU_WGSL_%40compute-38bdf8)](https://www.w3.org/TR/webgpu/)
 [![CRDT](https://img.shields.io/badge/Sync-HLC_Binary_CRDT-34d399)](./src/shared/crdt/scene-crdt.ts)
 [![Node](https://img.shields.io/badge/Node.js-24_LTS-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+
+**Live Multiplayer 3D Studio:** **[https://vektorspace-studio-production.up.railway.app](https://vektorspace-studio-production.up.railway.app)**
 
 ---
 
